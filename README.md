@@ -16,8 +16,9 @@
 ## Getting started
 
 1. [Build the x64 DLL](#building-from-source) if you don't already have `akebi-silver.dll`.
-2. Use [TPShell-Inject](https://github.com/Taiga74164/TPShell-Inject) to load `akebi-silver.dll` into Silver Palace.
-3. Press <kbd>Insert</kbd> to open the menu.
+2. Launch the game.
+3. Use [TPShell-Inject](https://github.com/Taiga74164/TPShell-Inject) to load `akebi-silver.dll` into Silver Palace.
+4. Press <kbd>Insert</kbd> to open the menu.
 
 
 | Control | Action |
