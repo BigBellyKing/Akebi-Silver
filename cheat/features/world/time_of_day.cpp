@@ -1,0 +1,77 @@
+#include "pch.h"
+
+#include "cheat/features/world/time_of_day.h"
+
+#include "cheat/features/register.h"
+
+#include <array>
+
+namespace cheat::features
+{
+    namespace
+    {
+
+        // ESkyTimePeriod; that the system's period uses the same numbers is assumed.
+        constexpr std::array periods{"Dawn", "Noon", "Dusk", "Evening glow", "Night", "Midnight"};
+        // ESPTODWeatherType starting at Sunny (1).
+        constexpr std::array weathers{"Sunny", "Rainy", "After rain", "Foggy"};
+        constexpr int firstWeather = 1;
+        constexpr std::chrono::seconds applyInterval{1};
+
+    } // namespace
+
+    TimeOfDay::TimeOfDay()
+        : Feature({
+              .id = "time_of_day",
+              .name = "Time of Day",
+              .section = sections::world,
+              .description = "Locks time and weather outside scripted scenes.",
+          })
+    {
+    }
+
+    void TimeOfDay::drawMenu()
+    {
+        core::ui::combo("Time", m_period, periods);
+        core::ui::combo("Weather", m_weather, weathers);
+    }
+
+    void TimeOfDay::onTick(float)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now < m_nextApply) return;
+        m_nextApply = now + applyInterval;
+
+        auto* system = sdk::getSystem<SDK::USPTODSystem>();
+        if (!system || system->bBattleTODActive) return;
+
+        const Setting current{system->GetCurrentTimePeriod(),
+                              static_cast<int>(system->GetCurrentWeather())};
+        const Setting wanted{m_period, m_weather + firstWeather};
+        if (current == wanted) return;
+        if (!m_original) m_original = current;
+
+        const bool accepted = system->SetTOD(wanted.period, wanted.weather);
+        if (std::exchange(m_logged, wanted) != wanted)
+            LOG_INFO("Time of Day: period {} weather {} -> period {} weather {}: {}, now period "
+                     "{} (sky {}) weather {}",
+                     current.period,
+                     current.weather,
+                     wanted.period,
+                     wanted.weather,
+                     accepted ? "accepted" : "refused",
+                     system->GetCurrentTimePeriod(),
+                     static_cast<int>(system->GetSkyTimePeriod()),
+                     static_cast<int>(system->GetCurrentWeather()));
+    }
+
+    void TimeOfDay::onDisable()
+    {
+        auto* system = sdk::getSystem<SDK::USPTODSystem>();
+        if (system && m_original) system->SetTOD(m_original->period, m_original->weather);
+        m_original.reset();
+        m_logged.reset();
+        m_nextApply = {};
+    }
+
+} // namespace cheat::features
