@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/akebi-bounce.gif" width="480" height="480" alt="Akebi bouncing logo">
+  <img src="assets/akebi-bounce.gif" width="240" height="240" alt="Akebi bouncing logo">
 </p>
 
 <h1 align="center">Akebi Silver</h1>

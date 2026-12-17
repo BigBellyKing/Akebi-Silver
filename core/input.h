@@ -12,6 +12,7 @@ namespace core::input
     // Returns false when another module subclassed the window after us; our procedure then stays in
     // the chain.
     bool shutdown();
+    void menuVisibilityChanged(bool open);
 
     // Keyboard state as the game window saw it; cleared when the window loses focus.
     bool isKeyDown(int vk);
