@@ -6,6 +6,7 @@
 #include "core/log.h"
 #include "core/memory/hook.h"
 #include "core/render/backend.h"
+#include "core/ui/menu.h"
 #include "core/ui/theme.h"
 
 #include <backends/imgui_impl_win32.h>
@@ -172,6 +173,12 @@ namespace core::render
 
             {
                 std::scoped_lock inputLock(input::imguiMutex());
+                auto& io = ImGui::GetIO();
+                io.MouseDrawCursor = ui::menu::isOpen();
+                if (io.MouseDrawCursor)
+                    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+                else
+                    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
                 input::drainInputMessages();
                 g_backend->newFrame();
                 ImGui_ImplWin32_NewFrame();

@@ -26,8 +26,6 @@ namespace core
 
         void drawFrame()
         {
-            ImGui::GetIO().MouseDrawCursor = ui::menu::isOpen();
-
             for (const auto& feature : features::all())
             {
                 if (feature->isEnabled()) feature->drawOverlay();

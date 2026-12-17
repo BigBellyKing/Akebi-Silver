@@ -5,6 +5,7 @@
 #include "core/config/config.h"
 #include "core/core.h"
 #include "core/feature/feature_manager.h"
+#include "core/input.h"
 #include "core/settings.h"
 #include "core/ui/theme.h"
 #include "core/ui/widgets.h"
@@ -247,8 +248,7 @@ namespace core::ui::menu
 
     void setOpen(bool open)
     {
-        g_open = open;
-        if (open) ClipCursor(nullptr);
+        if (g_open.exchange(open) != open) input::menuVisibilityChanged(open);
     }
 
     void toggle()

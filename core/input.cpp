@@ -3,11 +3,13 @@
 #include "core/input.h"
 
 #include "core/config/hotkey.h"
+#include "core/cursor_restore.h"
 #include "core/log.h"
 #include "core/memory/hook.h"
 #include "core/ui/menu.h"
 
 #include <backends/imgui_impl_win32.h>
+#include <utility>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam,
                                                              LPARAM lParam);
@@ -28,6 +30,21 @@ namespace core::input
 
         decltype(&ClipCursor) g_clipCursor = nullptr;
         decltype(&SetCursorPos) g_setCursorPos = nullptr;
+        std::mutex g_cursorMutex;
+        std::optional<CursorRestore> g_restore;
+        bool g_restoredClip = false;
+
+        std::optional<RECT> foregroundClient()
+        {
+            RECT rect{};
+            POINT origin{};
+            if (!g_window || GetForegroundWindow() != g_window || IsIconic(g_window) ||
+                !GetClientRect(g_window, &rect) || !ClientToScreen(g_window, &origin) ||
+                rect.right <= 0 || rect.bottom <= 0)
+                return {};
+            OffsetRect(&rect, origin.x, origin.y);
+            return rect;
+        }
 
         struct QueuedMessage
         {
@@ -113,6 +130,16 @@ namespace core::input
 
         LRESULT handleMessage(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         {
+            if (msg == WM_KILLFOCUS || (msg == WM_ACTIVATEAPP && !wParam) ||
+                msg == WM_ENTERSIZEMOVE || msg == WM_DESTROY)
+            {
+                const std::scoped_lock lock(g_cursorMutex);
+                if (g_restoredClip) g_clipCursor(nullptr);
+                g_restoredClip = false;
+                g_restore.reset();
+            }
+            if ((msg == WM_SETFOCUS || msg == WM_EXITSIZEMOVE) && ui::menu::isOpen())
+                menuVisibilityChanged(true);
             if (msg == g_taskMessage && g_taskMessage != 0)
             {
                 if (void (*task)() = g_windowTask.exchange(nullptr)) task();
@@ -136,7 +163,10 @@ namespace core::input
                 return 0;
             }
             if (msg == WM_SETCURSOR && ui::menu::isOpen() && LOWORD(lParam) == HTCLIENT)
+            {
+                SetCursor(nullptr);
                 return TRUE;
+            }
 
             return CallWindowProcW(g_originalWndProc, hwnd, msg, wParam, lParam);
         }
@@ -159,17 +189,67 @@ namespace core::input
         BOOL WINAPI clipCursorDetour(const RECT* rect)
         {
             hook::InFlight inFlight;
-            return g_clipCursor(ui::menu::isOpen() ? nullptr : rect);
+            const std::scoped_lock lock(g_cursorMutex);
+            if (ui::menu::isOpen())
+            {
+                if (const auto bounds = foregroundClient())
+                {
+                    if (!g_restore)
+                    {
+                        g_restore.emplace();
+                        g_clipCursor(nullptr);
+                        g_restoredClip = false;
+                    }
+                    g_restore->remember(rect, *bounds);
+                }
+                return TRUE;
+            }
+            g_restore.reset();
+            g_restoredClip = false;
+            return g_clipCursor(rect);
         }
 
         BOOL WINAPI setCursorPosDetour(int x, int y)
         {
             hook::InFlight inFlight;
-            if (ui::menu::isOpen()) return TRUE;
+            if (ui::menu::isOpen())
+            {
+                const std::scoped_lock lock(g_cursorMutex);
+                if (g_restore) g_restore->position = POINT{x, y};
+                return TRUE;
+            }
             return g_setCursorPos(x, y);
         }
 
     } // namespace
+
+    void menuVisibilityChanged(bool open)
+    {
+        const std::scoped_lock lock(g_cursorMutex);
+        if (!g_clipCursor || !g_setCursorPos) return;
+        const auto bounds = foregroundClient();
+        if (open)
+        {
+            if (!bounds || g_restore) return;
+            RECT old{};
+            g_restore.emplace();
+            if (GetClipCursor(&old)) g_restore->remember(&old, *bounds);
+            // Bypass our detour so the overlay's own unlock never replaces the saved clip.
+            g_clipCursor(nullptr);
+            g_restoredClip = false;
+            return;
+        }
+
+        auto restore = std::exchange(g_restore, std::nullopt);
+        if (!bounds || !restore) return;
+        PostMessageW(g_window, WM_SETCURSOR, reinterpret_cast<WPARAM>(g_window),
+                     MAKELPARAM(HTCLIENT, WM_MOUSEMOVE));
+        const auto rect = restore->restore(*bounds);
+        if (!rect) return;
+        if (restore->position && PtInRect(&*bounds, *restore->position))
+            g_setCursorPos(restore->position->x, restore->position->y);
+        if (GetForegroundWindow() == g_window) g_restoredClip = g_clipCursor(&*rect) != FALSE;
+    }
 
     bool initialize(HWND window, std::function<bool()> shouldBlockInput)
     {
@@ -177,7 +257,7 @@ namespace core::input
         g_shouldBlock = std::move(shouldBlockInput);
         g_taskMessage = RegisterWindowMessageW(L"AkebiSilver.Task");
 
-        // The game re-locks and re-centers the cursor every frame while it owns the mouse.
+        // A request made while the menu is open may be the game's only lock request.
         hook::create(reinterpret_cast<void*>(&ClipCursor), &clipCursorDetour, g_clipCursor);
         hook::create(reinterpret_cast<void*>(&SetCursorPos), &setCursorPosDetour, g_setCursorPos);
 
@@ -194,6 +274,12 @@ namespace core::input
     bool shutdown()
     {
         g_passthrough = true;
+        {
+            const std::scoped_lock lock(g_cursorMutex);
+            if (g_restoredClip) g_clipCursor(nullptr);
+            g_restoredClip = false;
+            g_restore.reset();
+        }
         if (!g_originalWndProc) return true;
         if (reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_window, GWLP_WNDPROC)) != &wndProc)
         {
